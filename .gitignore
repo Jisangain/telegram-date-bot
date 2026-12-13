@@ -1,0 +1,24 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# user data: database, photos, backups
+data/
+*.db
+*.db-*
+*.sqlite3
+*.sqlite3-*
+
+# python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# editors, OS, tooling
+.idea/
+.vscode/
+.DS_Store
+*.log
+.playwright-mcp/

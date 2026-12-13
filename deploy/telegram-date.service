@@ -1,0 +1,18 @@
+# systemd unit: copy to /etc/systemd/system/telegram-date.service, adjust User and paths, then
+#   sudo systemctl daemon-reload && sudo systemctl enable --now telegram-date
+# Run only ONE copy per set of tokens: Telegram allows a single poller per bot.
+[Unit]
+Description=telegram-date Telegram bots
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/telegram-date
+ExecStart=/home/ubuntu/telegram-date/.venv/bin/python -m bot
+Restart=always
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+aiogram==3.34.0
+aiosqlite==0.22.1
+geonamescache==3.0.2
+pillow==13.0.0
+pycountry==26.2.16
+python-dotenv==1.2.4
