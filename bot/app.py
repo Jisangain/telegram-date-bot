@@ -9,9 +9,10 @@ from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 
 from aiogram import BaseMiddleware, Bot, Dispatcher
-from aiogram.exceptions import (TelegramBadRequest, TelegramForbiddenError, TelegramNetworkError,
-                                TelegramRetryAfter)
-from aiogram.types import BotCommand, FSInputFile, Message, ReplyKeyboardRemove, Update
+from aiogram.exceptions import (TelegramAPIError, TelegramBadRequest, TelegramForbiddenError,
+                                TelegramNetworkError, TelegramRetryAfter)
+from aiogram.types import BotCommand, ErrorEvent, FSInputFile, Message, PhotoSize, ReplyKeyboardRemove, Update
+from aiohttp import ClientError
 
 from . import images, texts
 from .config import Config
@@ -33,6 +34,28 @@ ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "my_chat_membe
 class DeliveryFailed(Exception):
     """Telegram kept refusing for now (rate limit, network). Not the same as the person being
     unreachable: try again later, don't end anything."""
+
+
+class FileUnavailable(Exception):
+    """Telegram didn't hand over a file someone sent. Nothing is wrong with the file itself."""
+
+
+FILE_TIMEOUT = 15        # seconds to wait for getFile, which normally answers in under one
+DOWNLOAD_TIMEOUT = 30
+
+
+async def fetch(bot: Bot, *file_ids: str) -> bytes:
+    """Downloads the first of these files Telegram will give us, trying them in order. The same ID
+    can be listed twice to retry it. getFile sometimes hangs, so each try has a short limit."""
+    last: Exception | None = None
+    for file_id in file_ids:
+        try:
+            file = await bot.get_file(file_id, request_timeout=FILE_TIMEOUT)
+            return (await bot.download_file(file.file_path, timeout=DOWNLOAD_TIMEOUT)).getvalue()
+        except (TelegramAPIError, ClientError, TimeoutError) as e:
+            last = e
+            log.warning("bot %s couldn't fetch a file: %s: %s", bot.id, type(e).__name__, e)
+    raise FileUnavailable from last
 
 
 class App:
@@ -101,10 +124,13 @@ class App:
         await self.db.save_photo_file(owner.id, owner.photo_version, level, bot.id, msg.photo[-1].file_id)
         return msg
 
-    async def set_photo(self, bot: Bot, user: User, file_id: str) -> User:
-        buf = await bot.download(file_id)
+    async def set_photo(self, bot: Bot, user: User, sizes: list[PhotoSize]) -> User:
+        """sizes: the same photo, smallest first, as Telegram sends it. Uses the largest, or the next
+        one down if Telegram won't give us that."""
+        best, smaller = sizes[-1], sizes[-2:-1]
+        raw = await fetch(bot, best.file_id, best.file_id, *(s.file_id for s in smaller if s.width >= 300))
         version = user.photo_version + 1
-        await asyncio.to_thread(images.make_levels, buf.getvalue(), self.photos, user.id, version,
+        await asyncio.to_thread(images.make_levels, raw, self.photos, user.id, version,
                                 self.cfg.blur_strong, self.cfg.blur_light)
         user = await self.db.set_photo(user.id, version)
         await asyncio.to_thread(images.prune, self.photos, user.id, version)
@@ -182,10 +208,25 @@ class Gate(BaseMiddleware):
             return await handler(update, data)
 
 
+async def on_error(event: ErrorEvent, bot: Bot) -> None:
+    """The safety net: anything a handler didn't expect is logged, and the person is told instead of
+    being left waiting."""
+    log.error("update %s failed", event.update.update_id, exc_info=event.exception)
+    msg, cb = event.update.message, event.update.callback_query
+    try:
+        if cb is not None:
+            await bot.send_message(cb.from_user.id, texts.FAILED)
+        elif msg is not None and msg.chat.type == "private":
+            await bot.send_message(msg.chat.id, texts.FAILED)
+    except TelegramAPIError as e:
+        log.warning("couldn't tell them about it: %s", e)
+
+
 def create_dispatcher(app: App) -> Dispatcher:
     from .handlers import make_router
 
     dp = Dispatcher(app=app)
+    dp.errors.register(on_error)
     dp.update.outer_middleware(Gate(app))
     dp.include_router(make_router())
     return dp

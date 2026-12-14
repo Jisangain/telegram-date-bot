@@ -50,6 +50,8 @@ PHOTO_ASK_NO_TG = (".\n\n<i>Want to use your Telegram profile picture? Bots can'
                    "then send /start.</i>")
 PHOTO_AS_FILE = "Please send it as a photo, not as a file."
 PHOTO_BAD = "I couldn't read that photo. Try another one."
+PHOTO_CHECKING = "⏳ Checking your photo…"
+PHOTO_UNAVAILABLE = "⚠️ Telegram couldn't give me that photo. Please send it again, or try another one."
 PHOTO_NONE = "I can't see a Telegram profile picture. Send a photo here instead."
 PHOTO_PREVIEW = "👆 This is how a new match sees your photo at first."
 COUNTRY_ASK = (
@@ -86,6 +88,7 @@ TOO_BIG = "That file is too big to pass on (the limit is 20 MB)."
 PHOTO_REMOVED = ("A moderator removed your photo. Please add a new one of yourself before you search again: "
                  "send /start.")
 NOT_DELIVERED = "⚠️ Telegram is busy and that message didn't go through. Please send it again."
+FAILED = "⚠️ Something went wrong on our side. Please try that again."
 REPORT_HOW = "To report someone, tap 🚩 Report under the message that ended your chat with them."
 DELETE_CONFIRM = ("Delete your account?\n\nYour name, photo, gender and country are removed and any chat ends. "
                   "Your birthday is kept, so it can't be changed if you come back.")

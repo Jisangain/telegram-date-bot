@@ -62,6 +62,14 @@ class Harness:
                   "file_size": 50_000}]
         return await self.send(bot_id, uid, photo=photo, **fields)
 
+    async def send_photo_sizes(self, bot_id, uid, *widths) -> list[str]:
+        """A photo in several sizes, smallest first. Returns the file IDs."""
+        n = next(self.ids)
+        ids = [f"file-{bot_id}-in{n}-{w}" for w in widths]
+        await self.send(bot_id, uid, photo=[{"file_id": i, "file_unique_id": i, "width": w, "height": w}
+                                            for i, w in zip(ids, widths)])
+        return ids
+
     async def block_bot(self, bot_id, uid):
         """The user blocks a bot: Telegram refuses it from now on, and tells the bot."""
         self.tg.blocked.add((bot_id, uid))

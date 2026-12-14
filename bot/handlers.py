@@ -9,13 +9,13 @@ from datetime import date, datetime, timedelta, timezone
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart, Filter
-from aiogram.types import (BufferedInputFile, CallbackQuery, Message, MessageEntity, ReplyKeyboardRemove,
-                           ReplyParameters)
+from aiogram.types import (BufferedInputFile, CallbackQuery, Message, MessageEntity, PhotoSize,
+                           ReplyKeyboardRemove, ReplyParameters)
 
 
 from . import admin, countries, images, names, texts
 from . import keyboards as kb
-from .app import App, DeliveryFailed
+from .app import App, DeliveryFailed, FileUnavailable, fetch
 from .config import MIN_AGE
 from .db import now_iso
 from .models import GENDERS, Chat, User, age_on, parse_dob
@@ -81,12 +81,13 @@ async def telegram_birthday(bot: Bot, uid: int) -> date | None:
     return None
 
 
-async def profile_photo_id(bot: Bot, uid: int) -> str | None:
+async def profile_photo(bot: Bot, uid: int) -> list[PhotoSize] | None:
+    """Their Telegram profile picture in every size, smallest first, if bots may see it."""
     try:
         photos = await bot.get_user_profile_photos(uid, limit=1)
     except TelegramAPIError:
         return None
-    return photos.photos[0][-1].file_id if photos.total_count and photos.photos else None
+    return photos.photos[0] if photos.total_count and photos.photos else None
 
 
 # ---- signing up (and editing photo/country) --------------------------------------------------
@@ -108,7 +109,7 @@ async def prompt(app: App, bot: Bot, user: User, tg_name: str) -> None:
     elif step == "gender":
         await bot.send_message(uid, texts.GENDER_ASK, reply_markup=kb.genders())
     elif step == "photo":
-        has_tg = await profile_photo_id(bot, uid) is not None
+        has_tg = await profile_photo(bot, uid) is not None
         await bot.send_message(uid, texts.PHOTO_ASK + (texts.PHOTO_ASK_TG if has_tg else texts.PHOTO_ASK_NO_TG),
                                reply_markup=kb.photo_choice() if has_tg else None)
     elif step == "country":
@@ -133,9 +134,13 @@ async def advance(app: App, bot: Bot, user: User, tg_name: str) -> None:
     await prompt(app, bot, user, tg_name)
 
 
-async def take_photo(app: App, bot: Bot, user: User, file_id: str, tg_name: str) -> None:
+async def take_photo(app: App, bot: Bot, user: User, sizes: list[PhotoSize], tg_name: str) -> None:
+    await bot.send_message(user.id, texts.PHOTO_CHECKING)
     try:
-        user = await app.set_photo(bot, user, file_id)
+        user = await app.set_photo(bot, user, sizes)
+    except FileUnavailable:
+        await bot.send_message(user.id, texts.PHOTO_UNAVAILABLE)
+        return
     except images.BadImage:
         await bot.send_message(user.id, texts.PHOTO_BAD)
         return
@@ -167,7 +172,7 @@ async def on_setup_message(message: Message, bot: Bot, user: User, app: App) -> 
         return
     if step == "photo":
         if message.photo:
-            await take_photo(app, bot, user, message.photo[-1].file_id, tg_name)
+            await take_photo(app, bot, user, message.photo, tg_name)
             return
         if message.document and (message.document.mime_type or "").startswith("image/"):
             await message.answer(texts.PHOTO_AS_FILE)
@@ -244,11 +249,11 @@ async def on_use_profile_photo(cb: CallbackQuery, bot: Bot, user: User, app: App
         return await expired(cb)
     await cb.answer()
     await drop_buttons(cb)
-    file_id = await profile_photo_id(bot, user.id)
-    if file_id is None:
+    sizes = await profile_photo(bot, user.id)
+    if sizes is None:
         await bot.send_message(user.id, texts.PHOTO_NONE)
         return
-    await take_photo(app, bot, user, file_id, cb.from_user.full_name)
+    await take_photo(app, bot, user, sizes, cb.from_user.full_name)
 
 
 async def on_country(cb: CallbackQuery, bot: Bot, user: User, app: App) -> None:
@@ -495,7 +500,7 @@ async def pass_on(src: Bot, dst: Bot, chat_id: int, m: Message, reply: ReplyPara
     item = m.photo[-1] if kind == "photo" else getattr(m, kind)
     if (item.file_size or 0) > MAX_RELAY_BYTES:
         raise TooBig
-    data = (await src.download(item.file_id)).getvalue()
+    data = await fetch(src, item.file_id, item.file_id)
     if kind == "sticker":
         filename = "sticker.tgs" if item.is_animated else "sticker.webm" if item.is_video else "sticker.webp"
         return await dst.send_sticker(chat_id, BufferedInputFile(data, filename), reply_parameters=reply)
@@ -540,7 +545,7 @@ async def on_chat_message(message: Message, bot: Bot, user: User, app: App) -> N
     except TooBig:
         await message.answer(texts.TOO_BIG)
         return
-    except DeliveryFailed:
+    except (DeliveryFailed, FileUnavailable):
         await message.answer(texts.NOT_DELIVERED)
         return
     if result is None:                                   # they blocked every one of our bots

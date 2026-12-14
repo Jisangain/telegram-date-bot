@@ -10,7 +10,7 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramNetworkError, TelegramRetryAfter
 from aiogram.methods import (CopyMessage, GetChat, GetFile, GetMe, GetUserProfilePhotos, SendMessage,
                              SendPhoto, TelegramMethod)
 from aiogram.types import (AcceptedGiftTypes, Birthdate, Chat, ChatFullInfo, File, Message, MessageId, PhotoSize,
@@ -36,6 +36,8 @@ class FakeTelegram:
         self.blocked: set[tuple[int, int]] = set()       # (bot id, user id)
         self.flooded: set[tuple[int, int]] = set()       # (bot id, user id): always "slow down"
         self.broken_photos_to: set[int] = set()          # users every photo to fails for
+        self.hanging_files: set[str] = set()             # file IDs getFile never answers for
+        self.hanging_downloads = False
         self.image = jpeg()
 
     def bot(self, bot_id: int) -> Bot:
@@ -93,6 +95,8 @@ class FakeSession(BaseSession):
             return UserProfilePhotos(total_count=0, photos=[])
         if isinstance(method, GetFile):
             self._check_file(bot, method, method.file_id)
+            if method.file_id in tg.hanging_files:
+                raise TelegramNetworkError(method=method, message="Request timeout error")
             return File(file_id=method.file_id, file_unique_id=method.file_id, file_path=f"files/{method.file_id}")
         if isinstance(method, SendPhoto):
             if isinstance(method.photo, str):
@@ -114,4 +118,6 @@ class FakeSession(BaseSession):
             raise TelegramBadRequest(method=method, message="Bad Request: wrong file identifier/HTTP URL specified")
 
     async def stream_content(self, url, headers=None, timeout=30, chunk_size=65536, raise_for_status=True):
+        if self.tg.hanging_downloads:
+            raise TimeoutError
         yield self.tg.image
